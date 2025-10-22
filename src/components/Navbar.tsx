@@ -35,6 +35,9 @@ export default function Navbar() {
     { to: "/help-center", label: "Help Center" },
   ];
 
+   if (user?.role === "admin") {
+  mainNavLinks.splice(1, 0, { to: "/create-recipe", label: "Create Recipe" });
+}
   const isActiveLink = (path: string) => location.pathname === path;
 
   // Close More dropdown when clicking outside

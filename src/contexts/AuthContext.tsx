@@ -19,18 +19,13 @@ interface User {
 
 interface AuthResponse {
   user: User;
-  token: string;
+  token?: string; // backend may send, but frontend ignores (cookie used)
 }
 
 interface AuthContextType {
   user: User | null;
-  token: string | null;
   login: (email: string, password: string) => Promise<boolean>;
-  signup: (
-    fullName: string,
-    email: string,
-    password: string
-  ) => Promise<boolean>;
+  signup: (fullName: string, email: string, password: string) => Promise<boolean>;
   logout: () => Promise<void>;
   isLoading: boolean;
 }
@@ -39,9 +34,7 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
 export const useAuth = () => {
   const context = useContext(AuthContext);
-  if (!context) {
-    throw new Error("useAuth must be used within an AuthProvider");
-  }
+  if (!context) throw new Error("useAuth must be used within an AuthProvider");
   return context;
 };
 
@@ -49,170 +42,111 @@ interface AuthProviderProps {
   children: ReactNode;
 }
 
-// Base API URL is now configured in config/api.ts
-
 export function AuthProvider({ children }: AuthProviderProps) {
   const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  // Set up axios interceptor to include token in requests
+  // ✅ Attach credentials for all axios requests
   useEffect(() => {
     const interceptor = axios.interceptors.request.use(
       (config) => {
-        if (token) {
-          config.headers.Authorization = `Bearer ${token}`;
-        }
+        config.withCredentials = true; // always send cookies
         return config;
       },
       (error) => Promise.reject(error)
     );
 
     return () => axios.interceptors.request.eject(interceptor);
-  }, [token]);
-
-  // Check for stored user and token on mount
-  useEffect(() => {
-    const storedUser = localStorage.getItem("jollofai_user");
-    const storedToken = localStorage.getItem("jollofai_token");
-
-    if (storedUser && storedToken) {
-      try {
-        setUser(JSON.parse(storedUser));
-        setToken(storedToken);
-      } catch (error) {
-        console.error("Error parsing stored auth data:", error);
-        localStorage.removeItem("jollofai_user");
-        localStorage.removeItem("jollofai_token");
-      }
-    }
-    setIsLoading(false);
   }, []);
 
+  // ✅ Fetch current user session (based on cookie)
+  const fetchCurrentUser = async () => {
+    try {
+      const response = await axios.get<AuthResponse>(API_ENDPOINTS.USERS.ME, {
+        withCredentials: true,
+      });
+      if (response.data?.user) {
+        setUser(response.data.user);
+      } else {
+        setUser(null);
+      }
+    } catch (err) {
+      console.warn("No active session:", err);
+      setUser(null);
+    }
+  };
+
+  // ✅ On mount: check session
+  useEffect(() => {
+    fetchCurrentUser().finally(() => setIsLoading(false));
+  }, []);
+
+  // ✅ Login
   const login = async (email: string, password: string): Promise<boolean> => {
     setIsLoading(true);
-
-    // Check if we're in offline mode
-    const offlineMode = import.meta.env.VITE_OFFLINE_MODE === "true";
-
-    if (offlineMode) {
-      // Mock successful login for development
-      const mockUser: User = {
-        id: "1",
-        email: email,
-        fullName: "Demo User",
-        role: "user",
-      };
-
-      const mockToken = "demo_token_" + Date.now();
-
-      setUser(mockUser);
-      setToken(mockToken);
-      localStorage.setItem("jollofai_user", JSON.stringify(mockUser));
-      localStorage.setItem("jollofai_token", mockToken);
-
-      setIsLoading(false);
-      return true;
-    }
-
     try {
-      const response = await axios.post<AuthResponse>("/auth/login", {
-        email,
-        password,
-      });
+      const response = await axios.post<AuthResponse>(
+        API_ENDPOINTS.AUTH.LOGIN,
+        { email, password },
+        { withCredentials: true }
+      );
 
-      const { user: userInfo, token: authToken } = response.data;
+      if (response.data?.user) {
+        setUser(response.data.user);
+      }
 
-      setUser(userInfo);
-      setToken(authToken);
-      localStorage.setItem("jollofai_user", JSON.stringify(userInfo));
-      localStorage.setItem("jollofai_token", authToken);
-
+      // 🔒 No need to store token manually; cookie set by backend
       setIsLoading(false);
       return true;
-    } catch (error) {
-      console.error("Login error:", error);
+    } catch (err) {
+      console.error("Login failed:", err);
+      setUser(null);
       setIsLoading(false);
       return false;
     }
   };
 
+  // ✅ Signup
   const signup = async (
     fullName: string,
     email: string,
     password: string
   ): Promise<boolean> => {
     setIsLoading(true);
-
-    // Check if we're in offline mode
-    const offlineMode = import.meta.env.VITE_OFFLINE_MODE === "true";
-
-    if (offlineMode) {
-      // Mock successful signup for development
-      const mockUser: User = {
-        id: Date.now().toString(),
-        email: email,
-        fullName: fullName,
-        role: "user",
-      };
-
-      const mockToken = "demo_token_" + Date.now();
-
-      setUser(mockUser);
-      setToken(mockToken);
-      localStorage.setItem("jollofai_user", JSON.stringify(mockUser));
-      localStorage.setItem("jollofai_token", mockToken);
-
-      setIsLoading(false);
-      return true;
-    }
-
     try {
-      const response = await axios.post<AuthResponse>("/auth/register", {
-        fullName,
-        email,
-        password,
-      });
+      const response = await axios.post<AuthResponse>(
+        API_ENDPOINTS.AUTH.REGISTER,
+        { name: fullName, email, password },
+        { withCredentials: true }
+      );
 
-      const { user: userInfo, token: authToken } = response.data;
-
-      setUser(userInfo);
-      setToken(authToken);
-      localStorage.setItem("jollofai_user", JSON.stringify(userInfo));
-      localStorage.setItem("jollofai_token", authToken);
+      if (response.data?.user) {
+        setUser(response.data.user);
+      }
 
       setIsLoading(false);
       return true;
-    } catch (error) {
-      console.error("Signup error:", error);
+    } catch (err) {
+      console.error("Signup failed:", err);
+      setUser(null);
       setIsLoading(false);
       return false;
     }
   };
 
+  // ✅ Logout
   const logout = async () => {
-    const offlineMode = import.meta.env.VITE_OFFLINE_MODE === "true";
-
     try {
-      // Call the logout API endpoint if user is logged in and not in offline mode
-      if (token && !offlineMode) {
-        await axios.post(API_ENDPOINTS.AUTH.LOGOUT);
-      }
-    } catch (error) {
-      console.error("Logout API call failed:", error);
-      // Continue with local logout even if API call fails
+      await axios.post(API_ENDPOINTS.AUTH.LOGOUT, {}, { withCredentials: true });
+    } catch (err) {
+      console.error("Logout error:", err);
     } finally {
-      // Always clear local storage and state
       setUser(null);
-      setToken(null);
-      localStorage.removeItem("jollofai_user");
-      localStorage.removeItem("jollofai_token");
     }
   };
 
-  const value = {
+  const value: AuthContextType = {
     user,
-    token,
     login,
     signup,
     logout,
